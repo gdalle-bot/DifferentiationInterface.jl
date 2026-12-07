@@ -49,18 +49,20 @@ end;
     end
 end;
 
+# each legacy scenario tested the operator with and without value
+function legacy_counts(scens)
+    return Dict(
+        k => 2 * count(s -> (DIT.operator(s), DIT.operator_place(s), DIT.function_place(s)) == k, scens)
+            for k in unique(map(s -> (DIT.operator(s), DIT.operator_place(s), DIT.function_place(s)), scens))
+    )
+end
+
+function new_counts(scens)
+    key(ts) = (DIT.operator_symbol(ts), DIT.operator_place(ts), DIT.function_place(ts))
+    return Dict(k => count(ts -> key(ts) == k, scens) for k in unique(map(key, scens)))
+end
+
 @testset "Coverage of default scenarios" begin
-    # each legacy scenario tested the operator with and without value
-    function legacy_counts(scens)
-        return Dict(
-            k => 2 * count(s -> (DIT.operator(s), DIT.operator_place(s), DIT.function_place(s)) == k, scens)
-                for k in unique(map(s -> (DIT.operator(s), DIT.operator_place(s), DIT.function_place(s)), scens))
-        )
-    end
-    function new_counts(scens)
-        key(ts) = (DIT.operator_symbol(ts), DIT.operator_place(ts), DIT.function_place(ts))
-        return Dict(k => count(ts -> key(ts) == k, scens) for k in unique(map(key, scens)))
-    end
     all_kwargs = (;
         include_closurified = true,
         include_constantified = true,
@@ -82,17 +84,29 @@ end;
     @test all(ts -> !DIT.is_mismatch(ts), scens)
 end;
 
+include("legacy/legacy.jl")
+
 @testset "Coverage of other scenarios" begin
-    # number of calls per (operator, operator place, function place) in the legacy generators
-    function new_counts(scens)
-        key(ts) = (DIT.operator_symbol(ts), DIT.operator_place(ts), DIT.function_place(ts))
-        scens = filter(!DIT.is_mismatch, scens)
-        return sort(collect(Dict(k => count(ts -> key(ts) == k, scens) for k in unique(map(key, scens)))))
+    all_kwargs = (;
+        include_constantified = true,
+        include_cachified = true,
+        include_constantorcachified = true,
+        use_tuples = true,
+    )
+    for kwargs in [(;), (; band_sizes = [], all_kwargs...)]
+        all_scens = DIT.sparse_scenarios(; kwargs...)
+        scens = filter(!DIT.is_mismatch, all_scens)
+        @test new_counts(scens) == legacy_counts(LegacyOtherScenarios.sparse_scenarios(; kwargs...))
+        @test count(DIT.is_mismatch, all_scens) == length(scens)
     end
-    @test new_counts(DIT.sparse_scenarios()) == [(:hessian, :in, :out) => 10, (:hessian, :out, :out) => 10, (:jacobian, :in, :in) => 14, (:jacobian, :in, :out) => 14, (:jacobian, :out, :in) => 14, (:jacobian, :out, :out) => 14]
-    @test new_counts(DIT.sparse_scenarios(; band_sizes = [], include_constantified = true, include_cachified = true, include_constantorcachified = true, use_tuples = true)) == [(:hessian, :in, :out) => 16, (:hessian, :out, :out) => 16, (:jacobian, :in, :in) => 32, (:jacobian, :in, :out) => 32, (:jacobian, :out, :in) => 32, (:jacobian, :out, :out) => 32]
-    @test new_counts(DIT.complex_scenarios()) == [(:derivative, :in, :in) => 2, (:derivative, :in, :out) => 2, (:derivative, :out, :in) => 2, (:derivative, :out, :out) => 4, (:gradient, :in, :out) => 6, (:gradient, :out, :out) => 6, (:jacobian, :in, :in) => 2, (:jacobian, :in, :out) => 2, (:jacobian, :out, :in) => 2, (:jacobian, :out, :out) => 2, (:pullback, :in, :in) => 2, (:pullback, :in, :out) => 8, (:pullback, :out, :in) => 4, (:pullback, :out, :out) => 12, (:pushforward, :in, :in) => 4, (:pushforward, :in, :out) => 4, (:pushforward, :out, :in) => 4, (:pushforward, :out, :out) => 8]
-    @test new_counts(DIT.complex_sparse_scenarios()) == [(:jacobian, :in, :in) => 2, (:jacobian, :in, :out) => 2, (:jacobian, :out, :in) => 2, (:jacobian, :out, :out) => 2]
-    @test new_counts(DIT.empty_scenarios()) == [(:derivative, :out, :in) => 2, (:derivative, :out, :out) => 2, (:gradient, :out, :out) => 2, (:jacobian, :out, :in) => 2, (:jacobian, :out, :out) => 2]
-    @test new_counts(DIT.allocfree_scenarios()) == [(:derivative, :out, :out) => 2, (:gradient, :in, :out) => 2, (:jacobian, :in, :in) => 2, (:pullback, :in, :in) => 2, (:pullback, :in, :out) => 2, (:pullback, :out, :out) => 2, (:pushforward, :in, :in) => 2, (:pushforward, :out, :out) => 4]
+    for name in (:complex_scenarios, :complex_sparse_scenarios, :empty_scenarios)
+        all_scens = getfield(DIT, name)()
+        scens = filter(!DIT.is_mismatch, all_scens)
+        @test new_counts(scens) == legacy_counts(getfield(LegacyOtherScenarios, name)())
+        @test count(DIT.is_mismatch, all_scens) == length(scens)
+    end
+    # allocation-free scenarios have no mismatch scenarios
+    scens = DIT.allocfree_scenarios()
+    @test new_counts(scens) == legacy_counts(LegacyOtherScenarios.allocfree_scenarios())
+    @test !any(DIT.is_mismatch, scens)
 end;
