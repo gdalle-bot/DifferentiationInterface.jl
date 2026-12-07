@@ -132,14 +132,30 @@ end
 @testset "Contexts" begin
     for ts in DIT.constantify(scens)
         exec_context = only(DIT.contexts(DIT.exec_scenario(ts)))
-        prep_context = only(DIT.contexts(DIT.prep_scenario(ts)))
         @test exec_context isa Constant
         @test DI.unwrap(exec_context) == 3.0
-        # preparation does not use the same constant
-        @test DI.unwrap(prep_context) == 0.0
+        # preparation and flush do not use the same constant
+        @test DI.unwrap(only(DIT.contexts(DIT.prep_scenario(ts)))) == 5.0
+        @test DI.unwrap(only(DIT.contexts(DIT.flush_scenario(ts)))) == 5.0
     end
+    for ts in DIT.constantorcachify(scens)
+        constants = map((DIT.exec_scenario(ts), DIT.prep_scenario(ts), DIT.flush_scenario(ts))) do s
+            DI.unwrap(only(DIT.contexts(s))).constant
+        end
+        @test constants[1] == (; a = 3.0, b = [4.0])
+        @test constants[2] == constants[3] == (; a = 5.0, b = [6.0])
+    end
+    # a single scenario is modified as an execution scenario
+    @test DI.unwrap(only(DIT.contexts(DIT.constantify(DIT.exec_scenario(first(scens)))))) == 3.0
     for ts in DIT.cachify(scens; use_tuples = false)
         @test only(DIT.contexts(DIT.exec_scenario(ts))) isa Cache
+        @test only(DIT.contexts(DIT.prep_scenario(ts))) isa Cache
+    end
+    # existing contexts of the preparation and flush scenarios are left alone
+    for ts in DIT.constantify(scens)
+        new_ts = DIT.zero_der(ts)
+        @test DIT.contexts(DIT.prep_scenario(new_ts)) === DIT.contexts(DIT.prep_scenario(ts))
+        @test DIT.contexts(DIT.flush_scenario(new_ts)) === DIT.contexts(DIT.flush_scenario(ts))
     end
     # modifiers which add contexts do not apply to scenarios which already have some
     constantified = DIT.constantify(scens)
@@ -222,6 +238,9 @@ end
         c = only(DIT.contexts(new_s))
         @test c isa Cache
         @test DI.unwrap(c).useful_cache[1] !== DI.unwrap(only(DIT.contexts(s))).useful_cache[1]
+        # the contexts of the preparation scenario are mapped too
+        prep_c = only(DIT.contexts(DIT.prep_scenario(new_ts)))
+        @test DI.unwrap(prep_c).useful_cache[1] !== DI.unwrap(only(DIT.contexts(DIT.prep_scenario(ts)))).useful_cache[1]
         for (b, new_b) in zip(DIT.output_buffers(s), DIT.output_buffers(new_s))
             @test new_b !== b
         end
@@ -229,6 +248,14 @@ end
     counts = correctness_counts(AutoForwardDiff(), m(DIT.constantify(scens)))
     @test counts.failures == 0
     @test counts.passes > 0
+end
+
+@testset "Mismatch default" begin
+    ts = first(scens)
+    s = DIT.exec_scenario(ts)
+    mismatched = DIT.exec_scenario(DIT.mismatch(ts))
+    @test DIT.func(mismatched) === DIT.func(s)
+    @test eltype(DIT.primal_input(mismatched)) == Float32
 end
 
 @testset "Mismatched element types" begin
