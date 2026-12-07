@@ -21,7 +21,8 @@ A modifier implements some of the following hooks, whose default versions leave 
 - [`name_suffix`](@ref)
 
 Each hook receives the reference scenario `ref`, which is the scenario being modified, or the execution scenario when modifying the preparation and flush scenarios of a `TripleScenario`.
-When applied to a `TripleScenario`, the function is modified once and shared between the three scenarios (unless they had different functions to begin with), and the contexts of the preparation and flush scenarios are zeroed.
+When applied to a `TripleScenario`, the function is modified once and shared between the three scenarios (unless they had different functions to begin with).
+The contexts of each scenario are modified separately: [`modify_contexts`](@ref) receives the role of the scenario being modified, so that preparation can use different context values than execution.
 """
 abstract type ScenarioModifier end
 
@@ -41,11 +42,13 @@ Return the new function replacing `f` (`f` itself by default).
 modify_func(::ScenarioModifier, f, ::Scenario) = f
 
 """
-    modify_contexts(m::ScenarioModifier, contexts::Tuple, ref::Scenario)
+    modify_contexts(m::ScenarioModifier, contexts::Tuple, ref::Scenario, role::Symbol)
 
 Return the new tuple of contexts replacing `contexts` (`contexts` itself by default).
+
+The `role` of the scenario being modified is `:exec` for a single `Scenario`, and `:prep`, `:exec` or `:flush` inside a [`TripleScenario`](@ref).
 """
-modify_contexts(::ScenarioModifier, contexts::Tuple, ::Scenario) = contexts
+modify_contexts(::ScenarioModifier, contexts::Tuple, ::Scenario, ::Symbol) = contexts
 
 """
     modify_tangents(m::ScenarioModifier, t::Tuple, ref::Scenario)
@@ -78,7 +81,7 @@ Return the suffix appended to the name of modified scenarios (the lowercase name
 name_suffix(m::ScenarioModifier) = lowercase(string(nameof(typeof(m))))
 
 function modify_scenario(
-        m::ScenarioModifier, s::Scenario, ref::Scenario, new_func; zero_contexts::Bool
+        m::ScenarioModifier, s::Scenario, ref::Scenario, new_func, role::Symbol
     )
     op = operator(s)
     new_value_args = map(y -> modify_buffer(m, 0, y, ref), value_args(s))
@@ -93,10 +96,7 @@ function modify_scenario(
     end
     t = tangents(s)
     new_tangents = isnothing(t) ? () : (modify_tangents(m, t, ref),)
-    new_contexts = modify_contexts(m, contexts(s), ref)
-    if zero_contexts
-        new_contexts = map(custom_zero, new_contexts)
-    end
+    new_contexts = modify_contexts(m, contexts(s), ref, role)
     r = result(s)
     new_result = if isnothing(r)
         nothing
@@ -123,7 +123,7 @@ function (m::ScenarioModifier)(s::Scenario)
     if !applies_to(m, s)
         throw(ArgumentError("Modifier `$m` does not apply to scenario `$s`"))
     end
-    return modify_scenario(m, s, s, modify_func(m, func(s), s); zero_contexts = false)
+    return modify_scenario(m, s, s, modify_func(m, func(s), s), :exec)
 end
 
 function (m::ScenarioModifier)(ts::TripleScenario)
@@ -132,19 +132,18 @@ function (m::ScenarioModifier)(ts::TripleScenario)
         throw(ArgumentError("Modifier `$m` does not apply to scenario `$ts`"))
     end
     new_func = modify_func(m, func(exec), exec)
-    function modify_other(s::Scenario)
+    function modify_other(s::Scenario, role::Symbol)
         # preparation may be tied to the function object (e.g. a closure with buffers):
         # if `s` shares its function with `exec`, it must share the new function too,
         # otherwise its own function is modified separately
         other_func = func(s) === func(exec) ? new_func : modify_func(m, func(s), exec)
-        # `exec` is the reference because only it is guaranteed to know its primal output,
-        # and the contexts are zeroed because preparation must not depend on their values
-        return modify_scenario(m, s, exec, other_func; zero_contexts = true)
+        # `exec` is the reference because only it is guaranteed to know its primal output
+        return modify_scenario(m, s, exec, other_func, role)
     end
     return TripleScenario(
-        modify_scenario(m, exec, exec, new_func; zero_contexts = false);
-        prep = modify_other(prep_scenario(ts)),
-        flush = modify_other(flush_scenario(ts)),
+        modify_scenario(m, exec, exec, new_func, :exec);
+        prep = modify_other(prep_scenario(ts), :prep),
+        flush = modify_other(flush_scenario(ts), :flush),
         mismatch = is_mismatch(ts),
     )
 end
@@ -231,15 +230,19 @@ closurify(scens::AbstractVector) = Closurify()(scens)
 
 ## Constantify
 
+# preparation and flush use a different constant than execution
 struct Constantify <: ScenarioModifier
     a::Float64
+    a_prep_flush::Float64
 end
 
-Constantify() = Constantify(3.0)
+Constantify() = Constantify(3.0, 5.0)
 
 applies_to(::Constantify, s::Scenario) = isempty(contexts(s))
 modify_func(::Constantify, f, ref::Scenario) = MultiplyByConstant{function_place(ref)}(f)
-modify_contexts(m::Constantify, ::Tuple, ::Scenario) = (Constant(m.a),)
+function modify_contexts(m::Constantify, ::Tuple, ::Scenario, role::Symbol)
+    return (Constant(role == :exec ? m.a : m.a_prep_flush),)
+end
 modify_output(m::Constantify, k::Integer, x, ::Scenario) = mymultiply(x, m.a)
 name_suffix(::Constantify) = "constantified"
 
@@ -256,7 +259,7 @@ function applies_to(::Cachify, s::Scenario)
     return isempty(contexts(s)) && !isnothing(primal_output(s))
 end
 modify_func(::Cachify, f, ref::Scenario) = StoreInCache{function_place(ref)}(f)
-function modify_contexts(m::Cachify, ::Tuple, ref::Scenario)
+function modify_contexts(m::Cachify, ::Tuple, ref::Scenario, ::Symbol)
     y = primal_output(ref)
     y_cache = y isa Number ? [zero(y)] : similar(y)
     if m.use_tuples
@@ -272,12 +275,15 @@ cachify(scens::AbstractVector; use_tuples::Bool) = Cachify(use_tuples)(scens)
 
 ## ConstantOrCachify
 
+# preparation and flush use a different constant than execution
 struct ConstantOrCachify <: ScenarioModifier
     a::Float64
     b::Vector{Float64}
+    a_prep_flush::Float64
+    b_prep_flush::Vector{Float64}
 end
 
-ConstantOrCachify() = ConstantOrCachify(3.0, [4.0])
+ConstantOrCachify() = ConstantOrCachify(3.0, [4.0], 5.0, [6.0])
 
 function applies_to(::ConstantOrCachify, s::Scenario)
     return isempty(contexts(s)) && !isnothing(primal_output(s))
@@ -285,10 +291,11 @@ end
 function modify_func(::ConstantOrCachify, f, ref::Scenario)
     return MultiplyByConstantAndStoreInCache{function_place(ref)}(f)
 end
-function modify_contexts(m::ConstantOrCachify, ::Tuple, ref::Scenario)
+function modify_contexts(m::ConstantOrCachify, ::Tuple, ref::Scenario, role::Symbol)
     y = primal_output(ref)
     cache = y isa Number ? [zero(y)] : similar(y)
-    return (ConstantOrCache((; cache, constant = (; m.a, b = copy(m.b)))),)
+    a, b = role == :exec ? (m.a, m.b) : (m.a_prep_flush, m.b_prep_flush)
+    return (ConstantOrCache((; cache, constant = (; a, b = copy(b)))),)
 end
 modify_output(m::ConstantOrCachify, k::Integer, x, ::Scenario) = mymultiply(x, m.a + only(m.b))
 name_suffix(::ConstantOrCachify) = "constantorcachified"
@@ -304,16 +311,16 @@ mismatched_eltype(x::Complex) = complex(mismatched_eltype(real(x)), mismatched_e
 mismatched_eltype(x::AbstractArray) = map(mismatched_eltype, x)
 
 """
-    mismatch(s; kind=:function)
+    mismatch(s; kind=:input)
 
 Return a [`TripleScenario`](@ref) whose execution is incompatible with its (default) preparation, which must trigger a `DifferentiationInterface.PreparationMismatchError`.
 
-- `kind = :function`: the execution function is `nothing`
 - `kind = :input`: the execution input has a different element type (`Float32` instead of `Float64` and vice versa)
+- `kind = :function`: the execution function is `nothing`
 
 Preparation is done with the original function and input types, so that it does not need to be compiled again.
 """
-function mismatch(s::Scenario; kind::Symbol = :function)
+function mismatch(s::Scenario; kind::Symbol = :input)
     new_func, new_post = if kind == :function
         nothing, post_backend_args(s)
     elseif kind == :input
@@ -329,7 +336,7 @@ function mismatch(s::Scenario; kind::Symbol = :function)
     return TripleScenario(exec; prep, flush = prep, mismatch = true)
 end
 
-mismatch(ts::TripleScenario; kind::Symbol = :function) = mismatch(exec_scenario(ts); kind)
+mismatch(ts::TripleScenario; kind::Symbol = :input) = mismatch(exec_scenario(ts); kind)
 
 ## Filters
 
