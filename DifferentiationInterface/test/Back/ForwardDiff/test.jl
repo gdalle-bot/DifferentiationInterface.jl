@@ -96,6 +96,31 @@ end
     end
 end
 
+@testset "Primal value with cache" begin  # issue 1114
+    f_newarray(x, c) = (copyto!(c, x); c .^ 2)
+    f_returncache(x, c) = (c .= x .^ 2; c)
+    x = collect(1.0:6.0)  # longer than the chunk size
+    jac = [i == j ? 2x[i] : 0.0 for i in 1:6, j in 1:6]
+    @testset "$f - $backend" for f in (f_newarray, f_returncache), backend in backends
+        prep = prepare_jacobian(f, backend, x, Cache(zeros(6)))
+        for (y, j) in (
+                value_and_jacobian(f, backend, x, Cache(zeros(6))),
+                value_and_jacobian(f, prep, backend, x, Cache(zeros(6))),
+                value_and_jacobian!(f, zeros(6, 6), backend, x, Cache(zeros(6))),
+                value_and_jacobian!(f, zeros(6, 6), prep, backend, x, Cache(zeros(6))),
+            )
+            @test y isa Vector{Float64}
+            @test y == x .^ 2
+            @test j == jac
+        end
+        # the primal value must not alias the storage inside the preparation result
+        y1, _ = value_and_jacobian(f, prep, backend, x, Cache(zeros(6)))
+        y2, _ = value_and_jacobian!(f, zeros(6, 6), prep, backend, x, Cache(zeros(6)))
+        value_and_jacobian(f, prep, backend, 10x, Cache(zeros(6)))
+        @test y1 == y2 == x .^ 2
+    end
+end
+
 @testset verbose = true "Overloaded inputs" begin
     backend = AutoForwardDiff()
     sparse_backend = MyAutoSparse(AutoForwardDiff())

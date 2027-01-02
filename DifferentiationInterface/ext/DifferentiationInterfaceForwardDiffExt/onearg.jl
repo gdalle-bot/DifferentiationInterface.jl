@@ -558,7 +558,7 @@ function DI.value_and_jacobian!(
     DI.check_prep(f, prep, backend, x, contexts...)
     contexts_dual = translate_prepared(contexts, prep.contexts_dual)
     fc = DI.fix_tail(f, contexts_dual...)
-    y = fc(x)
+    y = f(x, map(DI.unwrap, contexts)...)  # not fc, whose caches contain dual numbers
     result = DiffResult(y, (jac,))
     CHK = tag_type(backend) === Nothing
     if CHK
@@ -584,7 +584,8 @@ function DI.value_and_jacobian(
     if CHK
         checktag(prep.config, f, x)
     end
-    return fc(x), jacobian(fc, x, prep.config, Val(false))
+    y = f(x, map(DI.unwrap, contexts)...)  # not fc, whose caches contain dual numbers
+    return y, jacobian(fc, x, prep.config, Val(false))
 end
 
 function DI.jacobian!(
