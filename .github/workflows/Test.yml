@@ -26,11 +26,13 @@ jobs:
       actions: write
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false  # TODO: restore true before merging
       matrix:
         version:
-          - 'lts'
-          - '1'
+          # TODO: restore 'lts' and '1' before merging
+          # - 'lts'
+          # - '1'
+          - 'pre'
         group:
           - Internals
           - SimpleFiniteDiff
@@ -81,11 +83,13 @@ jobs:
       actions: write
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false  # TODO: restore true before merging
       matrix:
         version:
-          - 'lts'
-          - '1'
+          # TODO: restore 'lts' and '1' before merging
+          # - 'lts'
+          # - '1'
+          - 'pre'
         group:
           - ChainRules
           - DifferentiateWith
@@ -156,11 +160,13 @@ jobs:
       actions: write
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false  # TODO: restore true before merging
       matrix:
         version:
-          - 'lts'
-          - '1'
+          # TODO: restore 'lts' and '1' before merging
+          # - 'lts'
+          # - '1'
+          - 'pre'
         group:
           - FiniteDiff
           - ForwardDiff
@@ -198,11 +204,13 @@ jobs:
       actions: write
       contents: read
     strategy:
-      fail-fast: true
+      fail-fast: false  # TODO: restore true before merging
       matrix:
         version:
-          - 'lts'
-          - '1'
+          # TODO: restore 'lts' and '1' before merging
+          # - 'lts'
+          # - '1'
+          - 'pre'
         group:
           - Formalities
           - Zero

@@ -2,7 +2,7 @@ steps:
   - label: "DI GPU tests"
     plugins:
       - JuliaCI/julia#v1:
-          version: "1"
+          version: "rc"  # TODO: restore "1" before merging
     command: |
       julia ./DifferentiationInterface/test/GPU/CUDA/main.jl
     agents:
