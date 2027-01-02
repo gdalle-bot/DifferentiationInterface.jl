@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Speed up `pick_batchsize` when the batch size is only known at run time ([#1076](https://github.com/JuliaDiff/DifferentiationInterface.jl/pull/1076))
+- Return a primal value without dual numbers from `value_and_jacobian` and `value_and_jacobian!` with `AutoForwardDiff` and `Cache` contexts ([#1116](https://github.com/JuliaDiff/DifferentiationInterface.jl/pull/1116))
 
 ## [0.7.21](https://github.com/JuliaDiff/DifferentiationInterface.jl/compare/DifferentiationInterface-v0.7.20...v0.7.21)
 
