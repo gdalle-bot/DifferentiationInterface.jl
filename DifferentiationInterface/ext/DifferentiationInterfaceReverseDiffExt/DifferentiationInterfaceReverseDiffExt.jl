@@ -17,6 +17,7 @@ using ReverseDiff:
     HessianTape,
     JacobianConfig,
     JacobianTape,
+    TrackedReal,
     gradient,
     gradient!,
     hessian,
